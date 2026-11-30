@@ -1,6 +1,6 @@
 FROM debian:bookworm-slim
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends openssh-server iproute2 iputils-ping dnsutils \
+    && apt-get install -y --no-install-recommends openssh-server iproute2 iputils-ping dnsutils openssl passwd \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --shell /bin/bash wallethub \
     && mkdir -p /run/sshd /etc/ssh/host_keys /home/wallethub/.ssh \

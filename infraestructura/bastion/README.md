@@ -1,6 +1,6 @@
 # Bastión SSH
 
-El contenedor Debian `bastion` se conecta a `backend_net`, `data_net` y `management_net`; no se conecta a la red del frontend. Docker publica `2222` del host hacia el puerto SSH 22. `sshd_config` desactiva autenticación por contraseña y limita el port forwarding local a `api.wallethub.internal:8080` y `db.wallethub.internal:1433`, resueltos por dnsmasq.
+El contenedor Debian `bastion` se conecta a `backend_net`, `data_net` y `management_net`; no se conecta a la red del frontend. Docker publica `2222` del host hacia el puerto SSH 22. El inicio asigna al usuario una contraseña aleatoria descartable para que OpenSSH no considere bloqueada la cuenta; `sshd_config` mantiene deshabilitada la autenticación por contraseña y limita el port forwarding local a `api.wallethub.internal:8080` y `db.wallethub.internal:1433`, resueltos por dnsmasq.
 
 ## Llaves
 
