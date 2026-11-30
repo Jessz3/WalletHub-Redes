@@ -179,11 +179,34 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
-app.UseHttpsRedirection();
+// En Docker el HTTPS termina en el proxy; dentro de la red privada se usa HTTP.
+if (app.Environment.IsDevelopment())
+    app.UseHttpsRedirection();
 app.UseCors("AllowFrontend");
 app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
+app.MapGet("/healthz", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
+
+// Aplica migraciones al iniciar y reintenta mientras SQL Server termina de iniciar.
+await using (var scope = app.Services.CreateAsyncScope())
+{
+    var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+    var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
+    for (var intento = 1; ; intento++)
+    {
+        try
+        {
+            await db.Database.MigrateAsync();
+            break;
+        }
+        catch (Exception ex) when (intento < 12)
+        {
+            logger.LogWarning(ex, "Base de datos aún no disponible (intento {Intento}/12).", intento);
+            await Task.Delay(TimeSpan.FromSeconds(5));
+        }
+    }
+}
 
 app.Run();
