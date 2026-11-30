@@ -45,6 +45,18 @@ services:
         ipv4_address: 192.168.10.43
     restart: unless-stopped
 
+  capture:
+    profiles: ["capture"]
+    build: ./infraestructura/monitoreo/captura
+    image: wallethub-capture:1.0
+    network_mode: service:api
+    cap_add:
+      - NET_RAW
+      - NET_ADMIN
+    depends_on:
+      api:
+        condition: service_healthy
+
 networks:
   backend_net:
     name: backend_net

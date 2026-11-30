@@ -73,6 +73,23 @@ Para borrar también volúmenes persistentes (incluye la base de datos), ejecute
 docker compose -f docker-compose.yml -f infraestructura/compose.avance2.yml down --volumes
 ```
 
+## Problemas comunes de SSH
+
+Si aparece `REMOTE HOST IDENTIFICATION HAS CHANGED`, la PC cliente tiene guardada una huella anterior para `[localhost]:2222`. En una instalación local nueva esto puede pasar porque cada equipo genera su propia llave de host, o si se eliminó el volumen `bastion_host_keys`. Verifique la huella actual en la máquina donde corre Docker:
+
+```powershell
+docker compose -f docker-compose.yml -f infraestructura/compose.avance2.yml exec bastion ssh-keygen -lf /etc/ssh/host_keys/ssh_host_ed25519_key.pub
+```
+
+Si se confirma que corresponde al bastión de WalletHub, borre solo la entrada antigua en la PC cliente y vuelva a conectarse:
+
+```powershell
+ssh-keygen -R "[localhost]:2222"
+ssh -i .\.secrets\wallethub_bastion -p 2222 wallethub@localhost
+```
+
+Al reconectar, compare la huella que muestra SSH con la del comando de verificación antes de aceptar.
+
 ## Arquitectura y direccionamiento
 
 | Segmento | Subred | Conectados en Avance 2 | Función |
@@ -90,6 +107,24 @@ El bastión es multi-homed entre administración, backend y datos. No se conecta
 
 ## Monitoreo y evidencia
 
-Netdata está en `management_net`, lee el socket de Docker para inventariar y observar contenedores y presenta métricas en `http://localhost:19999`. La interfaz se liga a loopback para no publicar el panel a la red. Para el anexo del curso, abra el panel, seleccione los contenedores `wallethub-api-1` o `wallethub-web-1` en la vista Docker y capture las métricas de actividad durante solicitudes de la aplicación.
+Netdata está en `management_net`, lee el socket Docker y muestra métricas de contenedores en `http://localhost:19999`, ligado a loopback. Docker Desktop puede no exponer los contadores de red por servicio a Netdata; use la captura TCP documentada abajo como evidencia de tráfico.
+
+### Capturar tráfico de la API con tcpdump
+
+En una ventana de CMD, inicie la captura. El contenedor temporal comparte la interfaz de red de la API y observa TCP al puerto 8080:
+
+```cmd
+docker compose -f docker-compose.yml -f infraestructura/compose.avance2.yml --profile capture run --rm capture -i any -nn -tttt "tcp port 8080"
+```
+
+Deje esa ventana abierta. En una segunda ventana de CMD genere tráfico por el frontend hacia la API:
+
+```cmd
+for /L %i in (1,1,20) do @curl -s -o NUL http://localhost:3000/api/Login
+```
+
+La API responderá `405 Method Not Allowed` a ese GET, lo cual es normal: el controlador de login acepta POST y cada solicitud llega igualmente al puerto 8080. En la primera ventana deben aparecer paquetes con direcciones origen/destino y `8080`. Capture esa terminal durante la actividad para el anexo.
+
+Detenga la captura con `Ctrl+C`. El servicio es temporal, usa `--rm` y no queda corriendo ni publica puertos.
 
 Consulte los detalles de [bastión](bastion/README.md), [monitoreo](monitoreo/README.md) y [DNS/redes](redes/README.md).
