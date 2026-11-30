@@ -34,10 +34,11 @@ services:
     restart: unless-stopped
 
   api:
+    image: wallethub-api:local
     build:
       context: ./backend/WalletHub/WalletHub
       dockerfile: Dockerfile
-    environment:
+    environment: &api_env
       ASPNETCORE_ENVIRONMENT: Production
       ASPNETCORE_URLS: http://+:8080
       ConnectionStrings__DefaultConnection: "Server=database,1433;Database=WallethubDB;User Id=sa;Password=${DB_PASSWORD:-WalletHub_Local_2026!};TrustServerCertificate=True;MultipleActiveResultSets=true"
@@ -47,6 +48,8 @@ services:
         condition: service_healthy
       dns:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     networks:
       backend_net:
         ipv4_address: 192.168.10.8
@@ -61,6 +64,18 @@ services:
       retries: 5
       start_period: 30s
     restart: unless-stopped
+
+  migrate:
+    image: wallethub-api:local
+    pull_policy: never
+    command: ["--migrate-only"]
+    environment: *api_env
+    depends_on:
+      database:
+        condition: service_healthy
+    networks:
+      - data_net
+    restart: "no"
 
   web:
     build: ./frontend
