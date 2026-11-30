@@ -32,6 +32,8 @@ Desde la raíz del repositorio:
 
 4. Abra [http://localhost:3000](http://localhost:3000).
 
+Para iniciar también el bastión SSH y Netdata del Avance 2 con un único comando, consulte [infraestructura/README.md](infraestructura/README.md).
+
 La primera ejecución descarga imágenes y compila el backend, por lo que puede tardar varios minutos. La API aplica las migraciones de Entity Framework al iniciar. SQL Server conserva sus datos en el volumen `sqlserver_data`.
 
 ## Variables de entorno

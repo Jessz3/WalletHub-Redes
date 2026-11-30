@@ -48,8 +48,10 @@ services:
       dns:
         condition: service_healthy
     networks:
-      backend_net: {}
-      data_net: {}
+      backend_net:
+        ipv4_address: 192.168.10.8
+      data_net:
+        ipv4_address: 192.168.10.36
     expose:
       - "8080"
     healthcheck:

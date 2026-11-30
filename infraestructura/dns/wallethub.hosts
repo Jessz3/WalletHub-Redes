@@ -3,13 +3,12 @@
 
 # La aplicacion y la API entran por el balanceador
 192.168.10.18  app.wallethub.internal
-192.168.10.6   api.wallethub.internal
+192.168.10.8   api.wallethub.internal
 
 192.168.10.34  db.wallethub.internal
 
-# El bastion esta en las cuatro redes; localise-queries responde la IP de la red del cliente
+# Bastión multi-homed: administración, backend y datos. No se conecta a frontend_net.
 192.168.10.7   bastion.wallethub.internal
-192.168.10.22  bastion.wallethub.internal
 192.168.10.35  bastion.wallethub.internal
 192.168.10.42  bastion.wallethub.internal
 
