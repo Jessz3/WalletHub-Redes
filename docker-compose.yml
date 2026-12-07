@@ -6,7 +6,7 @@ services:
     environment:
       ACCEPT_EULA: "Y"
       MSSQL_PID: Express
-      MSSQL_SA_PASSWORD: ${DB_PASSWORD:-WalletHub_Local_2026!}
+      MSSQL_SA_PASSWORD: ${DB_PASSWORD:?Define DB_PASSWORD en .env}
     volumes:
       - sqlserver_data:/var/opt/mssql
     networks:
@@ -41,8 +41,8 @@ services:
     environment: &api_env
       ASPNETCORE_ENVIRONMENT: Production
       ASPNETCORE_URLS: http://+:8080
-      ConnectionStrings__DefaultConnection: "Server=database,1433;Database=WallethubDB;User Id=sa;Password=${DB_PASSWORD:-WalletHub_Local_2026!};TrustServerCertificate=True;MultipleActiveResultSets=true"
-      Jwt__Key: ${JWT_KEY:-WalletHub-Local-Development-Key-Change-Before-Deployment-2026}
+      ConnectionStrings__DefaultConnection: "Server=database,1433;Database=WallethubDB;User Id=sa;Password=${DB_PASSWORD:?Define DB_PASSWORD en .env};TrustServerCertificate=True;MultipleActiveResultSets=true"
+      Jwt__Key: ${JWT_KEY:?Define JWT_KEY en .env}
     depends_on:
       database:
         condition: service_healthy
