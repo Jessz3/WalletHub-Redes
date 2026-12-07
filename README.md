@@ -1,104 +1,105 @@
 # WalletHub
 
-Aplicación web de gestión de billeteras. El entorno Docker levanta el frontend, la API .NET, SQL Server y DNS interno con un solo comando y cuatro redes Docker segmentadas.
+Aplicación web de gestión de billeteras desarrollada con frontend, API ASP.NET Core y SQL Server. El proyecto utiliza Docker para empaquetar sus componentes y Docker Swarm para orquestar los servicios, administrar réplicas y distribuir solicitudes mediante Nginx.
+
+## Arquitectura
+
+El despliegue final está compuesto por:
+
+| Servicio | Réplicas | Función |
+|---|---:|---|
+| Balanceador Nginx | 1 | Punto de entrada HTTP y distribución del tráfico |
+| Frontend | 2 | Interfaz web |
+| API | 2 | Lógica de negocio y servicios backend |
+| SQL Server | 1 | Persistencia de datos |
+| Bastion | 1 | Acceso administrativo mediante SSH |
+| Netdata | 1 | Monitoreo de recursos |
+
+La infraestructura utiliza cuatro redes overlay segmentadas: Frontend, Backend, Data y Management. Las credenciales sensibles se administran mediante Docker Secrets.
+
+La implementación actual se ejecuta en un único nodo Docker Swarm. Las réplicas permiten distribuir solicitudes entre varias instancias, pero no representan alta disponibilidad entre servidores físicos independientes.
 
 ## Requisitos
 
-- Docker Desktop actualizado con Docker Compose v2.
-- Al menos 4 GB de memoria asignada a Docker para SQL Server.
-- Puertos `3000` y las subredes `192.168.10.0/24` disponibles en el equipo.
+- Git.
+- Docker Desktop con Docker Engine iniciado, o Docker Engine compatible con Swarm.
+- Docker CLI.
+- Recursos suficientes de CPU y memoria para ejecutar SQL Server y los demás servicios.
+- OpenSSH para generar y utilizar las llaves del bastión.
 
-## Inicio rápido
+## Obtener el proyecto
 
-Desde la raíz del repositorio:
+Clona el repositorio:
 
-1. Copie la plantilla de variables:
-
-   ```powershell
-   Copy-Item .env.example .env
-   ```
-
-2. Inicie todos los contenedores, construyendo las imágenes:
-
-   ```powershell
-   docker compose up --build -d
-   ```
-
-3. Compruebe el estado:
-
-   ```powershell
-   docker compose ps
-   ```
-
-4. Abra [http://localhost:3000](http://localhost:3000).
-
-Para iniciar también el bastión SSH y Netdata del Avance 2 con un único comando, consulte [infraestructura/README.md](infraestructura/README.md).
-
-La primera ejecución descarga imágenes y compila el backend, por lo que puede tardar varios minutos. La API aplica las migraciones de Entity Framework al iniciar. SQL Server conserva sus datos en el volumen `sqlserver_data`.
-
-## Variables de entorno
-
-| Variable | Uso | Valor de plantilla |
-|---|---|---|
-| `WEB_PORT` | Puerto publicado para la web | `3000` |
-| `DB_PASSWORD` | Contraseña del usuario `sa` de SQL Server; mínimo 8 caracteres y al menos 3 de estos grupos: mayúsculas, minúsculas, números y símbolos | `WalletHub_Local_2026!` |
-| `JWT_KEY` | Clave de firma de los tokens JWT (mínimo 32 caracteres) | Clave de desarrollo de `.env.example` |
-| `DNS_IMAGE` | Nombre de la imagen del DNS | `wallethub-dns:1.0` |
-
-Los valores de `.env.example` sirven para desarrollo local. Cambie `DB_PASSWORD` y `JWT_KEY` por valores propios antes de compartir o desplegar el entorno. No suba `.env` al repositorio.
-
-## Servicios y redes
-
-| Servicio Compose | Función | Red(es) | Publicación al equipo |
-|---|---|---|---|
-| `web` | Nginx sirve el frontend y enruta `/api` y `/swagger` a la API | `frontend_net`, `backend_net` | `3000:80` |
-| `api` | API ASP.NET Core, escucha en `8080` | `backend_net`, `data_net` | Solo dentro de Docker |
-| `database` | SQL Server 2022 Express | `data_net` | Ninguna |
-| `dns` | DNS interno `dnsmasq` | `backend_net` | Ninguna |
-
-Las redes mantienen las subredes del diseño:
-
-| Red | Subred | Servicios |
-|---|---|---|
-| `frontend_net` | `192.168.10.16/28` | Nginx (`.18`) |
-| `backend_net` | `192.168.10.0/28` | Nginx (`.6`), DNS (`.5`), API |
-| `data_net` | `192.168.10.32/29` | API, SQL Server (`.34`) |
-| `management_net` | `192.168.10.40/29` | Reservada para los componentes de administración aún no incluidos |
-
-SQL Server no publica `1433` al host y no comparte red con el frontend. El acceso a la base de datos ocurre desde la API a través de `data_net`. Docker Compose crea estas redes y aplica las IP reservadas al arrancar.
-
-## Operación
-
-Ver logs:
-
-```powershell
-docker compose logs -f
-docker compose logs -f api
+```bash
+git clone https://github.com/Jessz3/WalletHub-Redes.git
+cd WalletHub-Redes
 ```
 
-Detener los contenedores conservando la base de datos:
+La implementación de orquestación se encuentra en la rama:
 
-```powershell
-docker compose down
+```bash
+git checkout feature/orquestacion
 ```
 
-Borrar también la base de datos local (acción irreversible):
+Si ya tienes el repositorio clonado:
 
-```powershell
-docker compose down --volumes
+```bash
+git fetch origin
+git checkout feature/orquestacion
+git pull origin feature/orquestacion
 ```
 
-Reconstruir después de cambios en el código:
+## Despliegue
 
-```powershell
-docker compose up --build -d
-```
+El despliegue final utiliza Docker Swarm. Clonar el repositorio no transfiere automáticamente las imágenes construidas, los secretos, los volúmenes ni los datos de SQL Server.
 
-Si el puerto `3000` está ocupado, cambie `WEB_PORT` en `.env` y vuelva a ejecutar Compose. Si la subred entra en conflicto con otra red Docker o VPN de su equipo, ajuste las subredes y las IP fijas en `docker-compose.yml` y `infraestructura/dns/wallethub.hosts` de forma coordinada.
+Cada equipo debe preparar su propio entorno Docker.
 
-## Estructura
+Consulta el manual técnico:
 
-- `frontend/`: páginas estáticas, recursos y configuración Nginx.
-- `backend/WalletHub/WalletHub/`: API ASP.NET Core y migraciones.
-- `infraestructura/dns/`: imagen y registros DNS internos.
-- `infraestructura/redes/`: configuración anterior y utilidades de pruebas de red.
+**[Manual de orquestación con Docker Swarm](infraestructura/README-ORQUESTACION.md)**
+
+## Accesos del entorno desplegado
+
+| Componente | Dirección |
+|---|---|
+| WalletHub | http://localhost |
+| Portainer | https://localhost:9443 |
+| Netdata | http://localhost:19999 |
+| Bastion SSH | `localhost:2222` |
+
+Los puertos administrativos deben mantenerse restringidos a equipos y redes autorizados. SQL Server no se publica directamente al host.
+
+## Estructura del repositorio
+
+- `frontend/`: interfaz web y configuración Nginx del frontend.
+- `backend/WalletHub/WalletHub/`: API ASP.NET Core.
+- `database/`: recursos relacionados con la base de datos.
+- `infraestructura/balanceador/`: configuración y Dockerfile del balanceador Nginx.
+- `infraestructura/bastion/`: configuración del acceso SSH.
+- `infraestructura/monitoreo/`: recursos de monitoreo y captura.
+- `infraestructura/redes/`: documentación y recursos de redes.
+- `infraestructura/stack/`: Dockerfiles, entrypoints y archivo principal del stack Swarm.
+- `infraestructura/portainer/`: stack de administración de Portainer.
+
+## Tecnologías principales
+
+- Docker Engine y Docker Swarm.
+- Docker Compose para el entorno previo de desarrollo.
+- Nginx.
+- ASP.NET Core 8.
+- SQL Server 2022 Express.
+- Docker Secrets.
+- Redes overlay.
+- OpenSSH.
+- Netdata.
+- Portainer.
+
+## Consideraciones de seguridad
+
+- No subir archivos `.env`, claves privadas, contraseñas ni archivos locales de secretos.
+- Utilizar Docker Secrets para las credenciales del despliegue Swarm.
+- No publicar SQL Server directamente a Internet.
+- Restringir los puertos de administración.
+- No eliminar volúmenes persistentes durante una detención normal.

@@ -1,32 +1,49 @@
-# WalletHub – Documentación de Orquestación con Docker Swarm
+# WalletHub — Manual de orquestación con Docker Swarm
 
 ## 1. Objetivo
 
-Este documento describe la infraestructura de orquestación implementada para WalletHub, incluyendo Docker Swarm, balanceo de carga, escalabilidad de servicios, segmentación de redes, gestión de secretos, Portainer y Netdata.
+Este documento describe la infraestructura final de WalletHub desplegada mediante Docker Swarm.
 
-También explica cómo los integrantes del equipo pueden obtener los archivos de configuración y preparar su propio entorno para ejecutar la infraestructura.
+Incluye:
 
-## 2. ¿Cómo pueden acceder los demás integrantes?
+- Orquestación de servicios.
+- Escalabilidad del frontend y backend.
+- Balanceador Nginx.
+- Segmentación mediante redes overlay.
+- Gestión de credenciales con Docker Secrets.
+- Persistencia mediante volúmenes.
+- Acceso administrativo con Bastion SSH.
+- Monitoreo mediante Netdata.
+- Administración mediante Portainer.
+- Preparación de un entorno nuevo y comprobaciones operativas.
 
-La configuración se encuentra en la rama:
+El stack principal se define en:
 
-`feature/orquestacion`
+`infraestructura/stack/stack.yml`
+
+Portainer se despliega mediante un stack independiente:
+
+`infraestructura/portainer/portainer-agent-stack.yml`
+
+## 2. Obtener el proyecto
 
 Repositorio:
 
 `https://github.com/Jessz3/WalletHub-Redes`
 
-Para obtener los archivos de esta rama, cada integrante debe ejecutar:
+Rama de orquestación:
+
+`feature/orquestacion`
+
+Para clonar el repositorio:
 
 ```bash
 git clone https://github.com/Jessz3/WalletHub-Redes.git
 cd WalletHub-Redes
-git fetch origin
 git checkout feature/orquestacion
-git pull origin feature/orquestacion
 ```
 
-Si ya tienen el repositorio clonado, no necesitan clonarlo nuevamente. Pueden cambiar de rama y actualizarla:
+Si ya existe una copia local:
 
 ```bash
 git fetch origin
@@ -34,152 +51,177 @@ git checkout feature/orquestacion
 git pull origin feature/orquestacion
 ```
 
-### Importante: tener la rama no significa tener la infraestructura ejecutándose
+### Importante: Git no transfiere el estado de Docker
 
-Git comparte los archivos del proyecto, pero no transfiere automáticamente:
+El repositorio contiene el código y los archivos de configuración, pero no transfiere automáticamente:
 
-- Los contenedores que están ejecutándose en Docker Desktop.
-- Las imágenes construidas localmente.
-- Los secretos almacenados en Docker Swarm.
-- Los volúmenes y los datos de SQL Server.
-- La configuración interna del entorno Docker de otro integrante.
+- Contenedores en ejecución.
+- Imágenes construidas localmente.
+- Secretos almacenados en Docker Swarm.
+- Volúmenes y datos de SQL Server.
+- Datos persistentes de Portainer y Netdata.
+- Llaves privadas del equipo.
 
-Por tanto, cada integrante que quiera ejecutar la infraestructura en su computadora debe preparar su propio entorno.
+Cada integrante debe preparar su propio entorno. No se deben compartir claves privadas ni credenciales reales mediante Git.
 
 ## 3. Requisitos previos
 
-Cada integrante que vaya a ejecutar el despliegue necesita:
+Se necesita:
 
-- Windows, Linux o un entorno compatible con Docker.
-- Docker Desktop instalado y funcionando, o Docker Engine compatible.
-- Docker Swarm habilitado.
-- Git instalado.
-- Recursos suficientes de memoria y CPU.
-- Acceso a las imágenes necesarias o capacidad para construirlas localmente.
+- Docker Desktop con Docker Engine iniciado, o Docker Engine compatible con Swarm.
+- Docker CLI.
+- Git.
+- PowerShell en Windows o una terminal compatible.
+- OpenSSH para generar y utilizar las llaves del bastión.
+- Memoria y CPU suficientes para ejecutar SQL Server y los demás servicios.
 
-Para comprobar Docker:
+Comprobar Docker:
 
 ```powershell
 docker version
 docker info
-docker node ls
 ```
 
-El último comando requiere que Swarm esté inicializado.
+Comprobar el estado de Swarm:
 
-Si el equipo todavía no tiene Swarm habilitado, puede inicializarlo con:
+```powershell
+docker info --format "Swarm: {{.Swarm.LocalNodeState}} | Nodo: {{.Name}}"
+```
+
+Si Swarm todavía no está inicializado:
 
 ```powershell
 docker swarm init
 ```
 
-No se debe ejecutar nuevamente si Swarm ya está activo.
+No ejecutar ese comando si Swarm ya está activo.
+
+Para consultar los nodos:
+
+```powershell
+docker node ls
+```
+
+Los comandos de este manual están escritos para un despliegue local de un solo nodo. En un clúster de varios nodos se deben distribuir las imágenes a través de un registro accesible por todos los nodos y preparar la persistencia compartida o replicada según corresponda.
 
 ## 4. Arquitectura implementada
 
-La infraestructura utiliza Docker Swarm para administrar los servicios de WalletHub.
+El stack principal contiene seis servicios:
 
-### Servicios desplegados
-
-| Servicio | Réplicas | Función |
+| Servicio | Réplicas configuradas | Función |
 |---|---:|---|
-| API | 2 | Procesamiento de solicitudes del backend |
-| Web | 2 | Interfaz web de WalletHub |
-| Balanceador | 1 | Distribución de solicitudes entre frontend y API |
-| Database | 1 | Almacenamiento en SQL Server |
-| Bastion | 1 | Acceso administrativo mediante SSH |
-| Monitor | 1 | Monitoreo con Netdata |
+| `wallethub_balanceador` | 1 | Punto de entrada y distribución de solicitudes |
+| `wallethub_web` | 2 | Frontend de WalletHub |
+| `wallethub_api` | 2 | API ASP.NET Core |
+| `wallethub_database` | 1 | SQL Server |
+| `wallethub_bastion` | 1 | Acceso administrativo SSH |
+| `wallethub_monitor` | 1 | Monitoreo Netdata |
 
-Las réplicas permiten distribuir solicitudes entre varias instancias de los servicios.
+Portainer se despliega en un stack independiente.
 
-El balanceador Nginx funciona como punto de entrada de la aplicación y dirige el tráfico hacia el frontend o el backend según la ruta solicitada.
+### Flujo de solicitudes
 
-### Flujo general de comunicación
+1. El usuario accede a `http://localhost`.
+2. El balanceador Nginx recibe la solicitud por el puerto 80.
+3. Las solicitudes generales se dirigen a las réplicas del frontend.
+4. Las rutas `/api/` y `/swagger/` se dirigen a la API.
+5. La API se comunica con SQL Server a través de la red de datos.
 
-1. El usuario accede a WalletHub mediante el puerto 80.
-2. El balanceador Nginx recibe la solicitud.
-3. Las solicitudes generales se dirigen al frontend.
-4. Las rutas `/api/` y `/swagger/` se dirigen al backend.
-5. El backend se comunica con SQL Server mediante la red de datos.
-
-La configuración de Swagger depende del entorno de ejecución. En Production puede devolver 404 porque la aplicación no habilita Swagger en ese entorno.
-
-## 5. Redes segmentadas
-
-Se configuraron cuatro redes overlay de Docker Swarm, utilizando como base `192.168.10.0/24`.
-
-| Red | Subred | Gateway | Uso |
-|---|---|---|---|
-| Backend | 192.168.10.0/28 | 192.168.10.1 | Comunicación del backend |
-| Frontend | 192.168.10.16/28 | 192.168.10.17 | Acceso a la interfaz web |
-| Data | 192.168.10.32/29 | 192.168.10.33 | Comunicación con la base de datos |
-| Management | 192.168.10.40/29 | 192.168.10.41 | Administración y monitoreo |
-
-Las redes Backend y Data se configuraron como internas.
-
-Las redes Frontend y Management permiten la comunicación externa que necesitan sus respectivos servicios.
-
-Los servicios utilizan el DNS interno de Docker Swarm para localizarse. No es necesario configurar direcciones IP estáticas para cada réplica.
-
-## 6. Balanceador y escalabilidad
-
-El balanceador utiliza Nginx.
-
-Sus principales responsabilidades son:
-
-- Recibir las solicitudes HTTP.
-- Distribuir las solicitudes entre las réplicas del frontend.
-- Enviar las rutas de API al backend.
-- Utilizar el DNS interno de Swarm para localizar las tareas disponibles.
-
-La configuración se encuentra en:
+La configuración del balanceador se encuentra en:
 
 `infraestructura/balanceador/nginx.conf`
 
-Se configuraron dos réplicas para cada uno de estos servicios:
+La disponibilidad de Swagger depende del entorno de ejecución. En Production puede devolver 404 porque la aplicación no lo habilita en ese entorno.
 
-- `wallethub_web`
-- `wallethub_api`
+### Alcance de las réplicas
 
-### Prueba realizada
+El frontend y la API están configurados con dos réplicas cada uno.
 
-Se enviaron diez solicitudes consecutivas al balanceador.
+En la implementación actual, todas las tareas se ejecutan sobre el nodo Docker Desktop. Esto permite demostrar orquestación, escalabilidad de servicios y distribución de solicitudes, pero no alta disponibilidad entre servidores físicos independientes.
 
-Se observaron dos identificadores de contenedor diferentes en la cabecera `X-Served-By`, alternándose entre las solicitudes.
+## 5. Redes overlay
 
-Esto permitió comprobar que el balanceador estaba distribuyendo las solicitudes entre las dos réplicas del frontend.
+La arquitectura utiliza cuatro redes overlay basadas en el direccionamiento `192.168.10.0/24`.
 
-## 7. Docker Secrets
+| Red | Subred | Característica | Uso |
+|---|---|---|---|
+| `wallethub_backend` | `192.168.10.0/28` | Interna | Comunicación del backend |
+| `wallethub_frontend` | `192.168.10.16/28` | No interna | Comunicación del frontend |
+| `wallethub_data` | `192.168.10.32/29` | Interna | Comunicación con SQL Server |
+| `wallethub_management` | `192.168.10.40/29` | No interna | Administración y monitoreo |
 
-Se configuró Docker Secrets para evitar almacenar directamente las credenciales sensibles dentro de los archivos de configuración o imágenes.
+Las redes se declaran como externas en `stack.yml`. Por ello deben existir antes de desplegar el stack.
 
-Secretos utilizados:
-
-- `wallethub_db_password_v2`
-- `wallethub_jwt_key_v2`
-- `wallethub_bastion_authorized_keys_v1`
-
-Los secretos se consumen dentro de los contenedores mediante archivos montados en `/run/secrets/`.
-
-Los archivos locales que contienen las claves y credenciales no deben subirse al repositorio.
-
-**Cada integrante que despliegue la infraestructura debe crear sus propios secretos en su entorno.** Los nombres deben coincidir con los declarados en el archivo `stack.yml`.
-
-Ejemplo de creación:
+Para crear las redes en un entorno nuevo:
 
 ```powershell
-docker secret create wallethub_db_password_v2 .secrets/db_password.txt
-docker secret create wallethub_jwt_key_v2 .secrets/jwt_key.txt
-docker secret create wallethub_bastion_authorized_keys_v1 .secrets/authorized_keys
+docker network create --driver overlay --internal --subnet 192.168.10.0/28 wallethub_backend
+docker network create --driver overlay --subnet 192.168.10.16/28 wallethub_frontend
+docker network create --driver overlay --internal --subnet 192.168.10.32/29 wallethub_data
+docker network create --driver overlay --subnet 192.168.10.40/29 wallethub_management
 ```
 
-Los archivos de ejemplo deben existir localmente y contener valores válidos. No se deben compartir credenciales reales por Git ni por mensajes públicos.
+Comprobar:
 
-La contraseña de SQL Server debe ser coherente con la configuración de la base de datos. Si se utiliza una base de datos ya inicializada, no se debe cambiar la contraseña sin realizar también la correspondiente actualización en SQL Server.
+```powershell
+docker network ls
+```
 
-## 8. Imágenes y volúmenes
+Si las redes ya existen, no es necesario crearlas nuevamente. Antes de reutilizarlas, verificar que tengan las subredes y características esperadas.
 
-Las imágenes personalizadas utilizadas por el stack son:
+Docker Swarm proporciona descubrimiento DNS interno para localizar los servicios y sus tareas. No es necesario asignar direcciones IP fijas a cada réplica.
+
+## 6. Construcción de imágenes
+
+Las imágenes personalizadas deben estar disponibles en el nodo donde se ejecutarán los servicios.
+
+Desde la raíz del repositorio, construirlas en este orden:
+
+### 6.1. Imagen base de la API
+
+```powershell
+docker build -t wallethub-api:swarm .\backend\WalletHub\WalletHub
+```
+
+### 6.2. Imagen de la API con entrypoint para Secrets
+
+Esta imagen utiliza como base `wallethub-api:swarm`:
+
+```powershell
+docker build -t wallethub-api:swarm-secrets -f .\infraestructura\stack\api\Dockerfile .\infraestructura\stack\api
+```
+
+### 6.3. Imagen del frontend
+
+```powershell
+docker build -t wallethub-web:swarm .\frontend
+```
+
+### 6.4. Imagen del balanceador
+
+```powershell
+docker build -t wallethub-balanceador:swarm .\infraestructura\balanceador
+```
+
+### 6.5. Imagen de SQL Server con entrypoint para Secrets
+
+```powershell
+docker build -t wallethub-database:swarm-secrets -f .\infraestructura\stack\sqlserver\Dockerfile .\infraestructura\stack\sqlserver
+```
+
+### 6.6. Imagen del bastión
+
+```powershell
+docker build -t wallethub-bastion:swarm .\infraestructura\bastion
+```
+
+Comprobar las imágenes:
+
+```powershell
+docker image ls
+```
+
+Deben estar disponibles las imágenes personalizadas:
 
 - `wallethub-api:swarm-secrets`
 - `wallethub-web:swarm`
@@ -189,56 +231,176 @@ Las imágenes personalizadas utilizadas por el stack son:
 
 Netdata y Portainer utilizan imágenes de sus respectivos proyectos.
 
-Las imágenes personalizadas se construyeron localmente para el entorno de Swarm. Por eso, un integrante que despliegue desde otra computadora debe construirlas utilizando los Dockerfiles y contextos declarados en la configuración del proyecto, o disponer de un registro de imágenes al que pueda acceder.
+En un despliegue de varios nodos, las imágenes locales no se comparten automáticamente entre máquinas. Se requiere un registro de imágenes accesible por los nodos o un procedimiento para distribuirlas.
 
-Los volúmenes mantienen datos y configuraciones persistentes, por ejemplo:
+## 7. Volúmenes persistentes
 
-- Datos de SQL Server.
-- Claves de acceso del Bastion.
-- Datos de Netdata.
-- Información de Portainer.
+El stack principal declara volúmenes externos para conservar datos y configuraciones.
 
-Los volúmenes de una computadora no se transfieren a otra mediante Git. Cada entorno necesita sus propios volúmenes o una restauración de la base de datos desde un respaldo.
+| Volumen | Uso |
+|---|---|
+| `wallethub_sqlserver_data` | Datos de SQL Server |
+| `wallethub_bastion_host_keys` | Llaves de host SSH del bastión |
+| `wallethub_netdata_config` | Configuración de Netdata |
+| `wallethub_netdata_lib` | Datos persistentes de Netdata |
+| `wallethub_netdata_cache` | Caché de Netdata |
 
-No se deben eliminar los volúmenes durante un apagado normal del entorno.
+Crear los volúmenes si todavía no existen:
 
-## 9. Despliegue del stack
+```powershell
+docker volume create wallethub_sqlserver_data
+docker volume create wallethub_bastion_host_keys
+docker volume create wallethub_netdata_config
+docker volume create wallethub_netdata_lib
+docker volume create wallethub_netdata_cache
+```
 
-Archivo principal:
+Comprobar:
+
+```powershell
+docker volume ls
+```
+
+Los volúmenes pertenecen al entorno Docker local y no se transfieren mediante Git.
+
+**Importante:** no eliminar `wallethub_sqlserver_data` durante una detención normal. Si se utiliza una base de datos ya inicializada, la contraseña configurada en el secreto debe corresponder a la contraseña vigente de SQL Server.
+
+## 8. Docker Secrets
+
+Docker Secrets permite entregar credenciales a los servicios mediante archivos montados en:
+
+`/run/secrets/`
+
+El stack espera estos nombres exactos:
+
+| Secreto | Contenido |
+|---|---|
+| `wallethub_db_password_v2` | Contraseña de SQL Server |
+| `wallethub_jwt_key_v2` | Clave de firma JWT |
+| `wallethub_bastion_authorized_keys_v1` | Llaves públicas autorizadas para SSH |
+
+Los archivos fuente deben mantenerse localmente y fuera del repositorio.
+
+### 8.1. Preparar los archivos
+
+Crear el directorio local:
+
+```powershell
+New-Item -ItemType Directory -Force .secrets
+```
+
+Preparar estos archivos localmente:
+
+- `.secrets/db_password.txt`
+- `.secrets/jwt_key.txt`
+- `.secrets/authorized_keys`
+
+El archivo de contraseña debe contener la contraseña vigente de SQL Server. La clave JWT debe ser un valor seguro de al menos 32 caracteres. `authorized_keys` debe contener las llaves públicas de los usuarios autorizados.
+
+Para generar una llave SSH propia:
+
+```powershell
+ssh-keygen -t ed25519 -C "wallethub-bastion" -f .secrets/wallethub_bastion
+```
+
+La llave pública se encuentra en:
+
+`.secrets/wallethub_bastion.pub`
+
+Añadir su contenido a `.secrets/authorized_keys`. La llave privada no debe copiarse al bastión ni compartirse.
+
+### 8.2. Crear los secretos en Swarm
+
+Ejecutar una sola vez en el entorno nuevo, desde un nodo manager:
+
+```powershell
+docker secret create wallethub_db_password_v2 .secrets/db_password.txt
+docker secret create wallethub_jwt_key_v2 .secrets/jwt_key.txt
+docker secret create wallethub_bastion_authorized_keys_v1 .secrets/authorized_keys
+```
+
+Comprobar los nombres sin mostrar los valores:
+
+```powershell
+docker secret ls
+```
+
+Los nombres deben coincidir exactamente con las referencias externas declaradas en `infraestructura/stack/stack.yml`.
+
+Si un secreto ya existe, no se debe intentar crearlo nuevamente con el mismo nombre. Para cambiar credenciales en Swarm se debe utilizar un nombre versionado nuevo y actualizar la referencia del stack de forma coordinada.
+
+No cambiar la contraseña de SQL Server sin considerar el volumen de datos existente y la configuración de la API.
+
+## 9. Preparación de la base de datos
+
+SQL Server se ejecuta como un servicio independiente dentro del stack.
+
+El archivo que define su imagen y entrypoint es:
+
+- `infraestructura/stack/sqlserver/Dockerfile`
+- `infraestructura/stack/sqlserver/sql-entrypoint.sh`
+
+La base de datos utiliza el volumen persistente `wallethub_sqlserver_data` y recibe la contraseña mediante Docker Secrets.
+
+En una instalación nueva se debe completar la inicialización de la base de datos y ejecutar las migraciones requeridas por la aplicación antes de considerar el sistema listo para uso.
+
+Si se restaura una copia de seguridad, verificar primero que el respaldo sea válido y que la credencial utilizada sea coherente con el estado de SQL Server.
+
+No asumir que los datos de la computadora de otro integrante aparecerán al clonar el repositorio.
+
+## 10. Despliegue del stack principal
+
+Archivo:
 
 `infraestructura/stack/stack.yml`
 
-Antes de desplegar, cada integrante debe verificar:
+Antes de desplegar, verificar:
 
 1. Docker Swarm activo.
 2. Imágenes personalizadas construidas.
-3. Redes externas creadas con los nombres y subredes esperados.
-4. Secretos creados con los nombres requeridos.
-5. Volúmenes externos existentes, cuando correspondan.
-6. Configuración de la base de datos y migraciones preparada.
+3. Redes overlay externas creadas.
+4. Volúmenes externos creados.
+5. Secretos creados con los nombres requeridos.
+6. Base de datos inicializada o restaurada según corresponda.
 
-Para revisar la configuración:
-
-```powershell
-docker stack config -c infraestructura/stack/stack.yml
-```
-
-Una vez preparados los requisitos:
+Validar la configuración:
 
 ```powershell
-docker stack deploy -c infraestructura/stack/stack.yml wallethub
+docker stack config -c .\infraestructura\stack\stack.yml
 ```
 
-Para comprobar el despliegue:
+Desplegar:
+
+```powershell
+docker stack deploy -c .\infraestructura\stack\stack.yml wallethub
+```
+
+Comprobar los servicios:
 
 ```powershell
 docker stack services wallethub
+```
+
+Consultar las tareas:
+
+```powershell
 docker stack ps wallethub
 ```
 
-El despliegue inicial de un entorno nuevo también requiere preparar la base de datos y ejecutar las migraciones correspondientes. No se debe asumir que los datos de la computadora de otro integrante aparecerán automáticamente.
+El estado esperado del despliegue estable es:
 
-## 10. Portainer
+| Servicio | Réplicas esperadas |
+|---|---:|
+| `wallethub_api` | 2/2 |
+| `wallethub_balanceador` | 1/1 |
+| `wallethub_bastion` | 1/1 |
+| `wallethub_database` | 1/1 |
+| `wallethub_monitor` | 1/1 |
+| `wallethub_web` | 2/2 |
+
+Si algún servicio no alcanza el estado esperado, revisar sus tareas y logs antes de continuar.
+
+## 11. Portainer
 
 Portainer permite administrar visualmente los recursos de Docker Swarm.
 
@@ -246,17 +408,25 @@ Archivo:
 
 `infraestructura/portainer/portainer-agent-stack.yml`
 
-Se despliega por separado del stack de WalletHub:
+Se despliega por separado:
 
 ```powershell
-docker stack deploy -c infraestructura/portainer/portainer-agent-stack.yml portainer
+docker stack deploy -c .\infraestructura\portainer\portainer-agent-stack.yml portainer
+```
+
+Comprobar:
+
+```powershell
+docker stack services portainer
 ```
 
 Acceso:
 
 `https://localhost:9443`
 
-Desde Portainer se pueden consultar:
+El primer acceso requiere configurar el usuario administrador. El entorno local utiliza un certificado autofirmado.
+
+Portainer permite consultar:
 
 - Stacks.
 - Services.
@@ -266,13 +436,11 @@ Desde Portainer se pueden consultar:
 - Logs.
 - Estado de las réplicas.
 
-El primer acceso requiere configurar el usuario administrador de Portainer.
+La información de Portainer se conserva en su volumen persistente `portainer_data`.
 
-El acceso utiliza un certificado autofirmado en el entorno local.
+## 12. Netdata
 
-## 11. Netdata
-
-Netdata se utiliza para observar el estado y consumo de recursos del entorno.
+Netdata se ejecuta como servicio del stack principal.
 
 Acceso:
 
@@ -284,9 +452,11 @@ Permite consultar métricas como:
 - Memoria.
 - Actividad del sistema.
 - Consumo de recursos.
-- Información de los contenedores.
+- Información disponible de los contenedores.
 
-## 12. Puertos publicados
+La disponibilidad de determinadas métricas depende del entorno Docker y de los permisos de acceso al sistema anfitrión.
+
+## 13. Puertos publicados y accesos
 
 | Puerto | Servicio | Acceso |
 |---:|---|---|
@@ -295,34 +465,44 @@ Permite consultar métricas como:
 | 19999 | Netdata | HTTP |
 | 2222 | Bastion | SSH |
 
-SQL Server no se publica directamente hacia el host; su comunicación se realiza a través de la red interna de datos.
-
-Los puertos administrativos deben mantenerse restringidos a los equipos y redes autorizados. No se recomienda exponer Portainer, Netdata o SSH directamente a Internet.
-
-## 13. Acceso a la aplicación
-
-Una vez que el stack está desplegado correctamente:
+Accesos principales:
 
 - WalletHub: `http://localhost`
 - Portainer: `https://localhost:9443`
 - Netdata: `http://localhost:19999`
+- Bastion: `localhost:2222`
 
-El acceso principal a WalletHub se realiza mediante el balanceador, no directamente desde cada réplica.
+SQL Server no se publica directamente al host. Su comunicación se realiza mediante la red interna de datos.
 
-En Docker Swarm los puertos pueden publicarse a nivel de servicio. Por eso, Docker Desktop no necesariamente muestra el enlace de acceso en cada contenedor individual, como ocurría con la configuración anterior de Docker Compose.
+Los puertos administrativos deben mantenerse restringidos a equipos y redes autorizados. No se recomienda exponer Portainer, Netdata o SSH directamente a Internet.
 
-## 14. Comprobaciones operativas
+## 14. Acceso SSH al bastión
 
-Para consultar el estado general:
+El bastión utiliza autenticación mediante llave pública.
+
+Con una llave privada local:
+
+```powershell
+ssh -i .\.secrets\wallethub_bastion -p 2222 wallethub@localhost
+```
+
+La llave privada debe permanecer en el equipo cliente. Solo la llave pública correspondiente debe estar incluida en el secreto `wallethub_bastion_authorized_keys_v1`.
+
+El acceso SSH debe realizarse únicamente desde equipos autorizados.
+
+## 15. Comprobaciones operativas
+
+### 15.1. Estado general
 
 ```powershell
 docker info
 docker node ls
+docker stack ls
 docker stack services wallethub
 docker stack services portainer
 ```
 
-Para comprobar las réplicas:
+### 15.2. Estado de las réplicas
 
 ```powershell
 docker service ps wallethub_web
@@ -330,62 +510,140 @@ docker service ps wallethub_api
 docker service ps wallethub_balanceador
 ```
 
-Para revisar los logs:
+### 15.3. Logs de los servicios
 
 ```powershell
 docker service logs wallethub_balanceador
 docker service logs wallethub_web
 docker service logs wallethub_api
 docker service logs wallethub_database
+docker service logs wallethub_bastion
+docker service logs wallethub_monitor
 ```
 
-Para comprobar el acceso a la aplicación:
+### 15.4. Comprobar la aplicación
 
 ```powershell
 curl.exe -I http://localhost/
-curl.exe -I http://localhost/healthz
+curl.exe -i http://localhost/healthz
 ```
 
-Se espera que las solicitudes válidas respondan con HTTP 200.
+El endpoint `/healthz` del balanceador debe responder correctamente cuando el servicio está saludable.
 
-## 15. Limitación del entorno actual
+Una respuesta HTTP 401 de una ruta protegida de la API puede indicar que la solicitud llegó a la aplicación, pero requiere autenticación.
 
-La implementación actual se ejecuta en un único nodo Docker Swarm:
+### 15.5. Comprobar la distribución de solicitudes
+
+Se puede realizar una prueba repetida contra el frontend a través del balanceador y revisar la cabecera `X-Served-By`:
+
+```powershell
+1..10 | ForEach-Object {
+    curl.exe -s -I http://localhost/ |
+        Select-String "X-Served-By"
+}
+```
+
+La prueba permite observar los identificadores de las instancias que atienden las solicitudes. La distribución observada puede variar según el balanceador y el comportamiento de las conexiones.
+
+## 16. Detención y mantenimiento
+
+Para retirar el stack principal:
+
+```powershell
+docker stack rm wallethub
+```
+
+Para retirar Portainer:
+
+```powershell
+docker stack rm portainer
+```
+
+Estos comandos eliminan los servicios de los stacks, pero no deben confundirse con una eliminación de los datos persistentes.
+
+No eliminar los volúmenes de SQL Server, Bastion, Netdata o Portainer durante una detención normal.
+
+Las redes, secretos y volúmenes externos se administran por separado. Su eliminación requiere una decisión explícita y una copia de seguridad cuando corresponda.
+
+## 17. Problemas comunes
+
+### Un servicio no alcanza todas sus réplicas
+
+Consultar:
+
+```powershell
+docker stack ps wallethub
+docker service logs wallethub_api
+docker service logs wallethub_web
+```
+
+Verificar también que las imágenes estén disponibles y que las redes, secretos y volúmenes externos existan.
+
+### Error de resolución DNS en Nginx
+
+Comprobar:
+
+- Que los nombres de servicio del upstream coincidan con los servicios declarados en Swarm.
+- Que el balanceador esté conectado a las redes correspondientes.
+- Que las tareas de API y frontend estén activas.
+
+La configuración del balanceador se encuentra en `infraestructura/balanceador/nginx.conf`.
+
+### Error al desplegar por redes o secretos externos
+
+Comprobar:
+
+```powershell
+docker network ls
+docker secret ls
+docker volume ls
+```
+
+Los nombres de recursos deben coincidir con los definidos en `stack.yml`.
+
+### Portainer no permite iniciar sesión
+
+Verificar primero el estado del stack y del volumen persistente `portainer_data`. No eliminar el volumen para intentar recuperar el acceso, ya que contiene la información de Portainer.
+
+## 18. Limitaciones del entorno actual
+
+La implementación demostrada se ejecuta en un único nodo Docker Swarm:
 
 `docker-desktop`
 
 Por tanto, se ha demostrado:
 
 - Orquestación mediante Docker Swarm.
-- Escalabilidad de los servicios.
-- Ejecución de dos réplicas del frontend.
-- Ejecución de dos réplicas del backend.
+- Escalabilidad de servicios.
+- Dos réplicas del frontend.
+- Dos réplicas del backend.
 - Distribución de solicitudes mediante Nginx.
-- Segmentación de redes.
+- Segmentación de redes overlay.
 - Gestión de secretos.
-- Administración y monitoreo.
+- Persistencia mediante volúmenes.
+- Administración mediante Portainer.
+- Monitoreo mediante Netdata.
 
-Sin embargo, las réplicas se ejecutan sobre el mismo nodo físico. Esto no representa alta disponibilidad entre servidores independientes ni garantiza continuidad ante la caída del equipo anfitrión.
+Las réplicas se ejecutan sobre el mismo nodo físico. Esto no representa alta disponibilidad entre servidores independientes ni garantiza continuidad ante la caída del equipo anfitrión.
 
-## 16. Historial de implementación
+## 19. Historial de implementación
 
-La configuración principal de orquestación se registró en Git mediante commits separados:
+La configuración principal de orquestación se registró mediante commits separados:
 
-- `8c845ff` – Despliegue de WalletHub con Swarm, secrets y balanceador.
-- `db9285f` – Incorporación del stack de administración de Portainer.
+- `8c845ff` — Despliegue de WalletHub con Swarm, secrets y balanceador.
+- `db9285f` — Incorporación del stack de administración de Portainer.
+- `968015a` — Eliminación de credenciales predeterminadas.
 
 Rama de trabajo:
 
 `feature/orquestacion`
 
-El árbol de trabajo quedó limpio después de registrar la configuración de Portainer.
+## 20. Conclusión
 
----
+WalletHub utiliza Docker Swarm para administrar los servicios de la aplicación, distribuir solicitudes mediante Nginx y ejecutar varias réplicas del frontend y del backend.
 
-## 17. Conclusión
+La arquitectura incorpora redes overlay segmentadas, secretos para credenciales, volúmenes persistentes, un bastión SSH y herramientas de administración y monitoreo.
 
-La infraestructura de WalletHub fue adaptada para utilizar Docker Swarm como plataforma de orquestación. Se incorporaron réplicas para frontend y backend, un balanceador Nginx, redes overlay segmentadas, secretos para credenciales y servicios de administración y monitoreo mediante Portainer y Netdata.
+Para reproducir el despliegue en otra computadora es necesario preparar el entorno Docker, construir o distribuir las imágenes, crear las redes y volúmenes, configurar los secretos y desplegar los stacks.
 
-La implementación permite administrar los servicios desde un stack, consultar su estado, distribuir solicitudes y mantener separados los componentes de la arquitectura.
-
-Para ejecutar la solución en otra computadora es necesario preparar su propio entorno Docker, construir o descargar las imágenes, crear los secretos y redes requeridos y desplegar los stacks. La rama de Git proporciona la configuración y el código, pero no transfiere el estado de ejecución ni los datos locales de Docker.
+Git proporciona el código y los archivos de configuración, pero no transfiere el estado de ejecución ni los datos locales de Docker.
